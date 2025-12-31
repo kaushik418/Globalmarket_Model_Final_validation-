@@ -1,0 +1,520 @@
+import pandas as pd
+import numpy as np
+import yfinance as yf
+from datetime import datetime, timedelta
+import time
+
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier, VotingClassifier
+from sklearn.svm import SVC
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.naive_bayes import GaussianNB
+import xgboost as xgb
+import lightgbm as lgb
+from catboost import CatBoostClassifier
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import train_test_split, GridSearchCV
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+from sklearn.linear_model import LogisticRegression
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.svm import SVC
+from sklearn.ensemble import RandomForestClassifier, AdaBoostClassifier, GradientBoostingClassifier
+from sklearn.naive_bayes import GaussianNB
+import xgboost as xgb
+import lightgbm as lgb
+from catboost import CatBoostClassifier
+from statsmodels.stats.outliers_influence import variance_inflation_factor
+from sklearn.metrics import confusion_matrix
+
+import warnings
+warnings.WarningMessage
+warnings.filterwarnings("ignore")
+
+import pandas as pd
+import numpy as np
+import yfinance as yf
+from datetime import datetime, timedelta
+import time
+
+
+
+
+import time
+import pandas as pd
+import yfinance as yf
+
+# ---------------- SAFE DOWNLOAD FUNCTION ---------------- #
+def safe_download(ticker, period, interval):
+    for attempt in range(5):  # Try 5 times
+        try:
+            return yf.download(tickers=ticker, period=period, interval=interval)
+        except Exception as e:
+            print(f"Retry {attempt+1} for {ticker}... Error: {e}")
+            time.sleep(5)  # wait before retry
+    return pd.DataFrame()  # return empty if still failing
+
+
+# ---------------- MAIN FUNCTION ---------------- #
+def Yahoo_fin_dataextract(symbol_list=[], NSE_INTRADAY="Intraday_nsedata.csv",
+                          NSE_INTRADAY_15="Intraday_nsedata_15min.csv"):
+
+    DAYS = '5d'
+
+    data_final_3 = pd.DataFrame()
+    data_final_15 = pd.DataFrame()
+
+    # ----- Read existing file and get symbols -----
+    daily_data_file = pd.read_csv(NSE_INTRADAY)
+    symbol_list = list(daily_data_file.Script.drop_duplicates())
+
+    # ---------------- LOOP ON SYMBOLS ---------------- #
+    for i in symbol_list:
+
+        # ========== 15 MIN DATA ==============
+        time.sleep(3)  # avoid rate limit
+        data_3m = safe_download(i, DAYS, '15m')
+
+        if data_3m.empty:
+            print(f"No 15m data for {i} – Skipping")
+            continue
+
+        data_interim_3m = data_3m.reset_index()
+        data_interim_3m.columns = [c[0] for c in data_interim_3m.columns]
+
+        data_interim_3m = data_interim_3m.rename({
+            'Datetime': 'Date',
+            'Open': 'open_price',
+            'Close': 'close_price',
+            'High': 'high_price',
+            'Low': 'low_price',
+            'Volume': 'vol'
+        }, axis=1)
+
+        data_interim_3m['Date'] = pd.to_datetime(data_interim_3m['Date']) + pd.Timedelta(hours=5, minutes=30)
+        data_interim_3m['Script'] = i
+
+        # ========== DAILY DATA ==============
+        time.sleep(3)
+        data_15 = safe_download(i, DAYS, '1d')
+
+        if data_15.empty:
+            print(f"No daily data for {i} – Skipping daily")
+            continue
+
+        data_interim_15 = data_15.reset_index()
+        data_interim_15.columns = [c[0] for c in data_interim_15.columns]
+
+        data_interim_15 = data_interim_15.rename({
+            'Datetime': 'Date',
+            'Open': 'open_price',
+            'Close': 'close_price',
+            'High': 'high_price',
+            'Low': 'low_price',
+            'Volume': 'vol'
+        }, axis=1)
+
+        data_interim_15['Date'] = pd.to_datetime(data_interim_15['Date']) + pd.Timedelta(hours=5, minutes=30)
+        data_interim_15['Script'] = i
+
+        # -------- concat new data --------
+        data_final_3 = pd.concat([data_final_3, data_interim_3m])
+        data_final_15 = pd.concat([data_final_15, data_interim_15])
+
+        print(f"Completed: {i}")
+
+    # --------- Static columns ----------
+    data_final_3['agg'] = data_final_3['Date'].dt.strftime("%H:%M")
+    data_final_3['agg_period'] = data_final_3['Date'].dt.strftime("%H:%M")
+
+    data_final_15['agg'] = data_final_15['Date'].dt.strftime("%H:%M")
+
+    # --------- Read existing CSVs ----------
+    nse_intraday = pd.read_csv(NSE_INTRADAY)
+    nse_intraday_15 = pd.read_csv(NSE_INTRADAY_15)
+
+    # Format dates
+    data_final_3['Date'] = pd.to_datetime(data_final_3['Date'].astype(str).str.split("+").str[0])
+    data_final_15['Date'] = pd.to_datetime(data_final_15['Date'].astype(str).str.split("+").str[0])
+    nse_intraday['Date'] = pd.to_datetime(nse_intraday['Date'])
+    nse_intraday_15['Date'] = pd.to_datetime(nse_intraday_15['Date'])
+
+    # -------- Append and drop duplicates --------
+    nse_intraday = pd.concat([data_final_3, nse_intraday])
+    nse_intraday = nse_intraday.drop_duplicates(['Date','Script'])
+
+    nse_intraday_15 = pd.concat([data_final_15, nse_intraday_15])
+    nse_intraday_15 = nse_intraday_15.drop_duplicates(['Date','Script'])
+
+    # Fix date format
+    nse_intraday['Date'] = pd.to_datetime(nse_intraday['Date'].dt.strftime("%Y-%m-%d %H:%M:00"))
+    nse_intraday_15['Date'] = pd.to_datetime(nse_intraday_15['Date'].dt.strftime("%Y-%m-%d %H:%M:00"))
+
+    # -------- Save final CSV --------
+    nse_intraday.to_csv(NSE_INTRADAY, index=False)
+    nse_intraday_15.to_csv(NSE_INTRADAY_15, index=False)
+
+    print("All files updated successfully!")
+
+    return
+
+
+
+
+
+def Yahoo_fin_dataextract(symbol_list = [],NSE_INTRADAY = "Intraday_nsedata.csv", NSE_INTRADAY_15 = "Intraday_nsedata_15min.csv"):
+
+    
+    DAYS = '5d'
+    
+    data_final_3 = pd.DataFrame()
+    data_final_15 = pd.DataFrame()
+    
+    daily_data_file = pd.read_csv(NSE_INTRADAY)
+    symbol_list = list(daily_data_file.Script.drop_duplicates())
+    
+    for i in symbol_list:
+        data_3m = yf.download(tickers=i, period=DAYS, interval='15m')
+        data_interim_3m = data_3m.reset_index()
+        data_interim_3m.columns = [i[0] for i in data_interim_3m.columns]
+        data_interim_3m = data_interim_3m.rename({'Datetime':'Date', 
+                                  'Open':'open_price',
+                                  'Close':'close_price',
+                                  'High':'high_price',
+                                  'Low':'low_price',
+                                  'Volume':'vol'},axis=1)
+        
+        data_interim_3m['Date'] = pd.to_datetime(data_interim_3m['Date'])
+        data_interim_3m['Date'] = data_interim_3m['Date'] + pd.Timedelta(hours=5, minutes=30)
+        data_interim_3m['Script'] = i
+
+        
+        data_15 = yf.download(tickers=i, period=DAYS, interval='1d')
+        data_interim_15 = data_15.reset_index()
+        data_interim_15.columns = [i[0] for i in data_interim_15.columns]
+        data_interim_15 = data_interim_15.rename({'Datetime':'Date', 
+                                  'Open':'open_price',
+                                  'Close':'close_price',
+                                  'High':'high_price',
+                                  'Low':'low_price',
+                                  'Volume':'vol'},axis=1)
+        
+        data_interim_15['Date'] = pd.to_datetime(data_interim_15['Date'])
+        data_interim_15['Date'] = data_interim_15['Date'] + pd.Timedelta(hours=5, minutes=30)
+        
+        data_interim_15['Script'] = i
+
+
+        data_final_15 = data_final_15.append(data_interim_15)
+        data_final_3 = data_final_3.append(data_interim_3m)
+
+        print (i)
+
+    ##Adding some static columns --
+    data_final_3['agg'] = data_final_3.Date.apply(lambda x: str(x).split(' ')[1].strip()[:5])
+    data_final_3['agg_period'] = data_final_3.Date.apply(lambda x: str(x).split(' ')[1].strip()[:5])
+
+    data_final_15['agg'] = data_final_15.Date.apply(lambda x: str(x).split(' ')[1].strip()[:5])
+    
+    
+    ## Read files & append data ...
+    nse_intraday = pd.read_csv(NSE_INTRADAY)
+    nse_intraday_15 = pd.read_csv(NSE_INTRADAY_15)
+    
+    ##Align date formats before appending --
+    data_final_3['Date'] = pd.to_datetime(data_final_3.Date.astype('str').apply(lambda x: x.split("+")[0]))
+    data_final_15['Date'] = pd.to_datetime(data_final_15.Date.astype('str').apply(lambda x: x.split("+")[0]))
+    nse_intraday['Date'] = pd.to_datetime(nse_intraday.Date)
+    nse_intraday_15['Date'] = pd.to_datetime(nse_intraday_15.Date)
+    
+    nse_intraday = data_final_3.append(nse_intraday)
+    nse_intraday = nse_intraday.drop_duplicates(['Date','Script'])
+
+    nse_intraday_15 = data_final_15.append(nse_intraday_15)
+    nse_intraday_15 = nse_intraday_15.drop_duplicates(['Date','Script'])
+    
+    #nse_intraday['Date'] = pd.to_datetime(nse_intraday['Date'])
+    nse_intraday["Date"] = nse_intraday.Date.apply(lambda x: str(x).split(':')[0] +":"+ str(x).split(':')[1]+":00")
+    nse_intraday['Date'] = pd.to_datetime(nse_intraday['Date'])
+
+    #nse_intraday_15['Date'] = pd.to_datetime(nse_intraday_15['Date'])
+    nse_intraday_15["Date"] = nse_intraday_15.Date.apply(lambda x: str(x).split(':')[0] +":"+ str(x).split(':')[1]+":00")
+    nse_intraday_15['Date'] = pd.to_datetime(nse_intraday_15['Date'])
+        
+    nse_intraday.to_csv(NSE_INTRADAY,index=False)
+    nse_intraday_15.to_csv(NSE_INTRADAY_15,index=False)
+    
+    """
+    data_2min = pd.read_csv('Intraday_nsedata.csv')
+    data_2min['Date'] = pd.to_datetime(data_2min['Date'])
+    data_2min["Date"] = data_2min.Date.apply(lambda x: str(x).split(':')[0] +":"+ str(x).split(':')[1]+":00")
+    data_2min['Date2'] = pd.to_datetime(data_2min['Date'])
+    data_2min.to_csv('Intraday_nsedata.csv')
+    """
+    
+    return
+
+
+
+Yahoo_fin_dataextract(NSE_INTRADAY = "Globel_market_top_20_indices_15min_data.csv", 
+                      NSE_INTRADAY_15 = "Globel_market_top_20_indices_daily_data.csv")
+
+
+
+
+#S2: Group by based on the selected hierarchy
+#Hierarchy1: Country
+def weight_avg_function(merged_df=pd.DataFrame(),dim_col = 'Country',weight_col = 'Rank'):
+    
+    merged_df_grouped_dim = merged_df.groupby(['Date',dim_col])[['openprice_weight','closeprice_weight','highprice_weight','lowprice_weight',weight_col,'vol']].sum().reset_index()
+
+    merged_df_grouped_dim['open_price'] = merged_df_grouped_dim['openprice_weight']/merged_df_grouped_dim[weight_col]
+    merged_df_grouped_dim['close_price'] = merged_df_grouped_dim['closeprice_weight']/merged_df_grouped_dim[weight_col]
+    merged_df_grouped_dim['high_price'] = merged_df_grouped_dim['highprice_weight']/merged_df_grouped_dim[weight_col]
+    merged_df_grouped_dim['low_price'] = merged_df_grouped_dim['lowprice_weight']/merged_df_grouped_dim[weight_col]
+
+    merged_df_grouped_dim = merged_df_grouped_dim[['Date',dim_col,'open_price','close_price','high_price','low_price','vol']].rename({dim_col:"Script"}, axis=1)
+    
+    return merged_df_grouped_dim
+
+
+
+
+# Load the CSV files
+
+def data_agg_to_parent():
+    df = pd.read_csv("Globel_market_top_20_indices_daily_data.csv")
+    df1 = pd.read_csv("Global_markets_configfile.csv")
+
+    # Merge based on 'Index' and 'Ticker'
+    merged_df = pd.merge(df, df1, on=['Script'], how='left').drop_duplicates()
+
+    ##Calculate the weighted average price for each Tickers
+
+    #S1: Multiply Prices with Rank
+    merged_df['openprice_weight'] = merged_df['open_price']*merged_df['Rank']
+    merged_df['closeprice_weight'] = merged_df['close_price']*merged_df['Rank']
+    merged_df['highprice_weight'] = merged_df['high_price']*merged_df['Rank']
+    merged_df['lowprice_weight'] = merged_df['low_price']*merged_df['Rank']
+
+
+    #S2: Group by based on the selected hierarchy
+    #Hierarchy1: Country
+    merged_df_country = merged_df.groupby(['Date','Country'])[['openprice_weight','closeprice_weight','highprice_weight','lowprice_weight','Rank','vol']].sum().reset_index()
+
+    merged_df_country['open_price'] = merged_df_country['openprice_weight']/merged_df_country['Rank']
+    merged_df_country['close_price'] = merged_df_country['closeprice_weight']/merged_df_country['Rank']
+    merged_df_country['high_price'] = merged_df_country['highprice_weight']/merged_df_country['Rank']
+    merged_df_country['low_price'] = merged_df_country['lowprice_weight']/merged_df_country['Rank']
+
+    merged_df_country = merged_df_country[['Date','Country','open_price','close_price','high_price','low_price','vol']].rename({"Country":"Script"}, axis=1)
+
+    #Hierarchy2: Segment
+    merged_df_segment = merged_df.groupby(['Date','Segment Market'])[['openprice_weight','closeprice_weight','highprice_weight','lowprice_weight','Rank','vol']].sum().reset_index()
+
+    merged_df_segment['open_price'] = merged_df_segment['openprice_weight']/merged_df_segment['Rank']
+    merged_df_segment['close_price'] = merged_df_segment['closeprice_weight']/merged_df_segment['Rank']
+    merged_df_segment['high_price'] = merged_df_segment['highprice_weight']/merged_df_segment['Rank']
+    merged_df_segment['low_price'] = merged_df_segment['lowprice_weight']/merged_df_segment['Rank']
+
+    merged_df_segment = merged_df_segment[['Date','Segment Market','open_price','close_price','high_price','low_price','vol']].rename({'Segment Market':"Script"}, axis=1)
+
+    #Hierarchy3: Session
+    merged_df_session = merged_df.groupby(['Date','Session'])[['openprice_weight','closeprice_weight','highprice_weight','lowprice_weight','Rank','vol']].sum().reset_index()
+
+    merged_df_session['open_price'] = merged_df_session['openprice_weight']/merged_df_session['Rank']
+    merged_df_session['close_price'] = merged_df_session['closeprice_weight']/merged_df_session['Rank']
+    merged_df_session['high_price'] = merged_df_session['highprice_weight']/merged_df_session['Rank']
+    merged_df_session['low_price'] = merged_df_session['lowprice_weight']/merged_df_session['Rank']
+
+    merged_df_session = merged_df_session[['Date','Session','open_price','close_price','high_price','low_price','vol']].rename({'Session':"Script"}, axis=1)
+
+    #S3: Append all the Aggregated Ticker's data
+    merged_df = merged_df.append(merged_df_country).append(merged_df_segment).append(merged_df_session)
+
+    merged_df = merged_df.drop(['openprice_weight','closeprice_weight','highprice_weight','lowprice_weight'],axis=1)
+
+    #Output to CSV
+    merged_df.to_csv("Interim_files\\Global_indices_data_agg.csv", index=False)
+
+
+
+
+    # Load the CSV files
+    df = pd.read_csv("Globel_market_top_20_indices_daily_data.csv")
+    df1 = pd.read_csv("Global_markets_configfile.csv")
+
+    # Merge based on 'Index' and 'Ticker'
+    merged_df = pd.merge(df, df1, on=['Script'], how='left').drop_duplicates()
+
+    ##Calculate the weighted average price for each Tickers
+
+    #S1: Multiply Prices with Rank
+    merged_df['openprice_weight'] = merged_df['open_price']*merged_df['Rank']
+    merged_df['closeprice_weight'] = merged_df['close_price']*merged_df['Rank']
+    merged_df['highprice_weight'] = merged_df['high_price']*merged_df['Rank']
+    merged_df['lowprice_weight'] = merged_df['low_price']*merged_df['Rank']
+
+
+    #S2: Group by based on the selected hierarchy
+    #Hierarchy1: Country
+    merged_df_country = weight_avg_function(merged_df,dim_col = 'Country',weight_col = 'Rank')
+
+    #Hierarchy2: Segment
+    merged_df_segment = weight_avg_function(merged_df,dim_col = 'Segment Market',weight_col = 'Rank')
+
+    #Hierarchy3: Session
+    merged_df_session = weight_avg_function(merged_df,dim_col = 'Session',weight_col = 'Rank')
+
+    #S3: Append all the Aggregated Ticker's data
+    merged_df = merged_df.append(merged_df_country).append(merged_df_segment).append(merged_df_session)
+
+    merged_df = merged_df.drop(['openprice_weight','closeprice_weight','highprice_weight','lowprice_weight'],axis=1)
+
+    merged_df = merged_df.drop(['Session','Segment Market','Country'], axis=1)
+    merged_df = pd.merge(merged_df, df1[['Script','Session','Segment Market','Country']], on=['Script'], how='left').drop_duplicates()
+
+    #Output to CSV
+    merged_df.to_csv("Interim_files\\Global_indices_data_agg.csv", index=False)
+    
+    return merged_df
+
+
+### S3: Calculate the trend & %Change for close_prices
+
+
+## Add Trend and output in the new file ...
+def last_1_days(data, columns, last_day, ASC = True):
+   
+    data['Date'] = pd.to_datetime(data['Date'])
+   
+    if "script" in list(data.columns):
+        script_col = "script"
+    else:
+        script_col = "Script"
+   
+    data = data.sort_values([script_col, 'Date'], ascending = ASC)
+    for col in columns:
+        for i in range(1, last_day + 1):
+            data[f'{col}_{i}'] = data.groupby(script_col)[col].shift(i)
+   
+    data = data.fillna(0)
+   
+    return data
+
+def quick_trend_analysis(infile = "Global_markets_data.csv",
+                         outfile = "Global_markets_data.csv",
+                        LATEST_DAYS = 9999):
+
+    #Read nsedata
+    df_main = pd.read_csv(infile)
+    df_trend = pd.read_csv(outfile)
+    df_main['Date'] = pd.to_datetime(df_main['Date'])
+    df_trend['Date'] = pd.to_datetime(df_trend['Date'])
+   
+    cols = list(df_main.columns)
+   
+    #### Storing the latest date from trend file
+    latest_date= df_trend.Date.dt.date
+   
+    #### keeping only last 5 latest days data in the main datafile for trend calculations..
+    if LATEST_DAYS != 9999:
+        max_date = df_main.Date.dt.date.max()
+        df = df_main[df_main.Date >= pd.to_datetime(max_date - timedelta(LATEST_DAYS))]
+    else:
+        df = df_main
+   
+    df=last_1_days(df,['close_price'],30,ASC = True)
+    df['close_price_days7_change'] = df['close_price'] / df['close_price_7']- 1
+
+    df['avg_5_4_3_close_price_days'] = df[['close_price_5', 'close_price_4', 'close_price_3']].mean(axis=1)
+    df['avg_5_4_3_close_price_days_change'] = df['close_price'] / df['avg_5_4_3_close_price_days'] - 1
+
+    df['trend'] = np.where((df['close_price_days7_change'] >= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] >= df['close_price_7']) & (df['close_price'] < 1.0025 * df['close_price_7']),0.4,
+
+                  np.where((df['close_price_days7_change'] >= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] >= 1.0025 * df['close_price_7']) & (df['close_price'] < 1.005 * df['close_price_7']),0.5,
+
+                  np.where((df['close_price_days7_change'] >= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] >= 1.005 * df['close_price_7']) & (df['close_price'] < 1.01 * df['close_price_7']),0.6,
+
+
+                 np.where((df['close_price_days7_change'] >= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] >= 1.01 * df['close_price_7']) & (df['close_price'] < 1.015 * df['close_price_7']),0.7,
+
+                np.where((df['close_price_days7_change'] >= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] >= 1.015 * df['close_price_7']) & (df['close_price'] < 1.02 * df['close_price_7']),0.8,
+
+                np.where((df['close_price_days7_change'] >= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] >= 1.02 * df['close_price_7']) & (df['close_price'] < 1.03 * df['close_price_7']),0.9,
+
+                np.where((df['close_price_days7_change'] >= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] >= 1.03 * df['close_price_7']),1,
+
+
+                         ##### Down-trend...
+                          np.where((df['close_price_days7_change'] <= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] < df['close_price_7']) & (df['close_price'] > 0.9975 * df['close_price_7']),-0.4,            
+
+                          np.where((df['close_price_days7_change'] <= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] <= 0.9975 * df['close_price_7']) & (df['close_price'] > 0.995 * df['close_price_7']),-0.5,                              
+
+                          np.where((df['close_price_days7_change'] <= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] <= 0.995 * df['close_price_7']) & (df['close_price'] > 0.99 * df['close_price_7']),-0.6,
+
+                          np.where((df['close_price_days7_change'] <= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] <= 0.99 * df['close_price_7']) & (df['close_price'] > 0.985 * df['close_price_7']),-0.7,
+
+
+                          np.where((df['close_price_days7_change'] <= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] <= 0.985 * df['close_price_7']) & (df['close_price'] > 0.98 * df['close_price_7']),-0.8,
+
+                         np.where((df['close_price_days7_change'] <= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] <= 0.98 * df['close_price_7']) & (df['close_price'] > 0.97 * df['close_price_7']),-0.9,
+
+                         np.where((df['close_price_days7_change'] <= df['avg_5_4_3_close_price_days_change']) &
+                         (df['close_price'] <= 0.97 * df['close_price_7']),-1,0))))))))))))))
+
+   
+
+    # Calculating the 30-day percentage change
+    df['close_price_30day_change'] = df['close_price'] / df['close_price_30']- 1
+    
+    # Calculating the 15-day average and percentage change
+    df['close_price_15day_change'] = df['close_price'] / df['close_price_15']- 1
+    
+    # Calculating the 5-day average and percentage change
+    df['close_price_5day_change'] = df['close_price'] / df['close_price_5']- 1
+    
+    # Calculating the 3-day average and percentage change
+    df['close_price_3day_change'] = df['close_price'] / df['close_price_3']- 1  
+
+    # Calculating the 3-day average and percentage change
+    df['close_price_prevday_change'] = df['close_price'] / df['close_price_1']- 1  
+    
+    
+    cols.extend(['trend','close_price_30day_change','close_price_15day_change',
+                 'close_price_5day_change','close_price_3day_change','close_price_prevday_change'])
+    
+    df = df[cols].drop_duplicates(['Script','Date'])
+       
+    df.to_csv(outfile, index = False)
+       
+    return df
+
+
+
+
+trend_output_df = quick_trend_analysis(infile = "Interim_files\\Global_indices_data_agg.csv",
+                         outfile = "Interim_files\\Global_indices_data_agg.csv")        
+
+
